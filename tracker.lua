@@ -1301,4 +1301,8 @@ function M.Initialize()
     end)
 end
 
+function M.IsMissionDebug()
+    return mission_debug
+end
+
 return M

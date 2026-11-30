@@ -3355,6 +3355,8 @@ settings.register(
 
         invalidate_mission_cache()
         invalidate_quest_cache()
+
+        M.RefreshPinSteps()
     end
 )
 
@@ -6272,6 +6274,12 @@ local function prune_completed_pins(kind)
                 local area, mission, mission_index =
                     find_mission_in_lists(entry.id, entry.name)
 
+                if tracker.IsMissionDebug ~= nil and tracker.IsMissionDebug() then
+                    print(string.format('[Journal] pin check: %s (id %s) -> %s, status %s',
+                        tostring(entry.name), tostring(entry.id), tostring(area),
+                        tostring(mission and mission.status)))
+                end
+
                 if area ~= nil
                     and mission ~= nil
                     and mission.status == 'completed' then
@@ -7711,6 +7719,81 @@ function M.ToggleAutoPinQuests()
     M.SetAutoPinQuests(not auto_pin_quests)
 end
 
+-- A pin keeps its own copy of the steps, saved with the settings, so an update to the Journal's data
+-- (new step text, item names...) didn't reach pins made before it. This refreshes each pin's copy from
+-- the current data, for pins whose quest or mission is still found (by id and name). The step the pin
+-- was on is found again by its text, since steps may have been added or removed; if that text changed
+-- too, the same step number is kept. Check marks follow the step text, as in the Journal itself.
+-- Called when the pins are loaded (addon load, settings reload). A field of M, not a local: the chunk
+-- is at the limit of locals.
+function M.RefreshPinSteps()
+    local function same_value(a, b)
+        if type(a) ~= type(b) then
+            return false
+        end
+        if type(a) ~= 'table' then
+            return a == b
+        end
+        for key, value in pairs(a) do
+            if not same_value(value, b[key]) then
+                return false
+            end
+        end
+        for key in pairs(b) do
+            if a[key] == nil then
+                return false
+            end
+        end
+        return true
+    end
+
+    local changed = false
+
+    for _, entry in ipairs(pins) do
+        local source = nil
+
+        if entry.kind == 'quest' then
+            local _, quest = find_quest_in_lists(entry.id, entry.name)
+            source = quest and quest.steps
+        elseif entry.kind == 'mission' then
+            local _, mission = find_mission_in_lists(entry.id, entry.name)
+            source = mission and mission.steps
+        end
+
+        if type(source) == 'table' and #source > 0 then
+            local fresh = serialize_steps(source)
+            local old_steps = entry.steps or {}
+
+            if not same_value(fresh, old_steps) then
+                local step = math.max(1, math.min(tonumber(entry.step) or 1, #fresh))
+                local old_current = old_steps[tonumber(entry.step) or 1]
+
+                if old_current ~= nil then
+                    local old_text = step_text_of(old_current)
+
+                    for index = 1, #fresh do
+                        if step_text_of(fresh[index]) == old_text then
+                            step = index
+                            break
+                        end
+                    end
+                end
+
+                entry.steps = fresh
+                entry.step = step
+                changed = true
+            end
+        end
+    end
+
+    if changed then
+        clamp_pin_active()
+        request_config_save()
+    end
+
+    return changed
+end
+
 -- Lifecycle
 
 function M.Initialize()
@@ -7723,6 +7806,7 @@ end
 function M.Load()
     apply_config()
     validate_state()
+    M.RefreshPinSteps()
 
     invalidate_mission_cache()
     invalidate_quest_cache()
@@ -7775,6 +7859,11 @@ function M.Update()
 
             local mission_changed =
                 sync_mission_status_cache()
+
+            if tracker.IsMissionDebug ~= nil and tracker.IsMissionDebug() then
+                print(string.format('[Journal] mission update processed: statuses changed %s, %d pin(s)',
+                    tostring(mission_changed), #pins))
+            end
 
             if mission_changed then
                 rebuild_mission_cache()
