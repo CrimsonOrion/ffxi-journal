@@ -1142,7 +1142,9 @@ local function sync_mission_status_cache()
     for _, area in ipairs(mission_areas) do
         for _, mission in ipairs(tracker.GetMissionArea(area) or {}) do
             local key = get_status_cache_key(area, mission.id)
-            local status = mission.status or 'not_started'
+            -- The tracker's own status, not mission.status: drawing the lists writes the saved
+            -- statuses into these entries (apply_cached_statuses), which would hide a change.
+            local status = tracker.GetMissionStatus(area, mission.id) or mission.status or 'not_started'
 
             if mission_status_cache[key] ~= status then
                 mission_status_cache[key] = status
@@ -1205,8 +1207,11 @@ local function sync_quest_status_cache()
                     tracker_id
                 )
 
+            -- The tracker's own status, not quest.status: drawing the lists writes the saved
+            -- statuses into these entries (apply_cached_quest_statuses), which would hide a change.
             local status =
-                quest.status or 'not_started'
+                tracker.GetQuestStatus(tracker_area, tracker_id)
+                or quest.status or 'not_started'
 
             local cached =
                 quest_status_cache[key]
@@ -6261,7 +6266,14 @@ local function prune_completed_pins(kind)
             if kind == 'quest' then
                 local _, quest = find_quest_in_lists(entry.id, entry.name)
 
-                if quest ~= nil and quest.status == 'completed' then
+                -- The tracker's own status when the quest is tracked (see sync_quest_status_cache).
+                local quest_status = quest ~= nil and (
+                    (quest.tracker_area ~= nil and quest.tracker_id ~= nil
+                        and tracker.GetQuestStatus(quest.tracker_area, quest.tracker_id) == 'completed'
+                        and 'completed')
+                    or quest.status) or nil
+
+                if quest ~= nil and quest_status == 'completed' then
                     step_marks[
                         marks_key(entry.kind, entry.id, entry.name)
                     ] = nil
@@ -6274,15 +6286,19 @@ local function prune_completed_pins(kind)
                 local area, mission, mission_index =
                     find_mission_in_lists(entry.id, entry.name)
 
+                -- The tracker's own status (see sync_mission_status_cache).
+                local mission_status = mission ~= nil
+                    and (tracker.GetMissionStatus(area, mission.id) or mission.status) or nil
+
                 if tracker.IsMissionDebug ~= nil and tracker.IsMissionDebug() then
-                    print(string.format('[Journal] pin check: %s (id %s) -> %s, status %s',
+                    print(string.format('[Journal] pin check: %s (id %s) -> %s, status %s (list shows %s)',
                         tostring(entry.name), tostring(entry.id), tostring(area),
-                        tostring(mission and mission.status)))
+                        tostring(mission_status), tostring(mission and mission.status)))
                 end
 
                 if area ~= nil
                     and mission ~= nil
-                    and mission.status == 'completed' then
+                    and mission_status == 'completed' then
 
                     step_marks[
                         marks_key(entry.kind, entry.id, entry.name)
