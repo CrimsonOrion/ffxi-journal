@@ -909,6 +909,18 @@ local function get_mission_status_from_context(area, id, context)
     end
 
     local is_completed = context.completed_set[numeric_id + 1] == true
+
+    -- Treasures of Aht Urhgan and Wings of the Goddess are played in order (their ids follow the
+    -- story), but the game only resends their completed list (0x056/00D8) on zoning, while the
+    -- current mission (0x056/0080) arrives right away. Count every mission before the current one
+    -- as completed, so the one just finished doesn't fall back to "not started" until a zone change.
+    if (area == 'toau' or area == 'wotg') and not is_completed then
+        local current = tonumber(state.mission.current[area])
+        if current ~= nil and current >= 0 and numeric_id < current then
+            is_completed = true
+        end
+    end
+
     local override = area_overrides and area_overrides[numeric_id]
 
     if override ~= nil then
