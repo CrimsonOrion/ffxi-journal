@@ -462,6 +462,36 @@ local packet_parsers = {
     [0xFFFF] = parse_ffff,
 }
 
+-- /journal missions debug [on|off]: prints the Treasures of Aht Urhgan and Wings of the Goddess mission
+-- data from each 0x056 packet as it arrives, to see whether the game sends a mission change and what
+-- it says. Not saved.
+local mission_debug = false
+
+local function debug_mission_packet(packet_type, data)
+    if not mission_debug then
+        return
+    end
+
+    local stamp = os.date('%H:%M:%S')
+    if packet_type == 0x0080 then
+        print(string.format('[Journal] %s 0x056/0080 current: ToAU %s, WotG %s, Assault %s',
+            stamp, tostring(read_i32(data, 0x18)), tostring(read_i32(data, 0x1C)), tostring(read_i32(data, 0x14))))
+    elseif packet_type == 0x00D8 then
+        local function summary(offset)
+            local set = bytes_to_set(data, offset, 8)
+            local count, highest = 0, nil
+            for index in pairs(set) do
+                if set[index] then
+                    count = count + 1
+                    highest = math.max(highest or -1, index - 1)
+                end
+            end
+            return string.format('%d done, highest id %s', count, tostring(highest))
+        end
+        print(string.format('[Journal] %s 0x056/00D8 completed: ToAU %s; WotG %s', stamp, summary(0x04), summary(0x0C)))
+    end
+end
+
 local function parse_packet(e)
     if e.id ~= 0x056 or e.data == nil or e.size < 40 then
         return
@@ -471,6 +501,8 @@ local function parse_packet(e)
     if packet_type == nil then
         return
     end
+
+    debug_mission_packet(packet_type, e.data)
 
     local log = story_logs[packet_type]
     if log ~= nil then
@@ -1227,6 +1259,34 @@ function M.Initialize()
 
     initialized = true
     ashita.events.register('packet_in', 'mission_tracker_packet_in', safe_parse_packet)
+
+    ashita.events.register('command', 'mission_tracker_command', function(e)
+        local ok, args = pcall(function()
+            return e.command:args()
+        end)
+        if not ok or args == nil or #args < 3 then
+            return
+        end
+        if args[1]:lower() ~= '/journal' or args[2]:lower() ~= 'missions' or (args[3] or ''):lower() ~= 'debug' then
+            return
+        end
+        e.blocked = true
+
+        local value = args[4] and args[4]:lower() or nil
+        if value == 'on' then
+            mission_debug = true
+        elseif value == 'off' then
+            mission_debug = false
+        else
+            mission_debug = not mission_debug
+        end
+        print('[Journal] missions debug: ' .. (mission_debug and 'ON' or 'OFF'))
+        if mission_debug then
+            local current = state.mission.current
+            print(string.format('[Journal] Now: ToAU current %s, WotG current %s. Each mission packet will be shown here.',
+                tostring(current.toau), tostring(current.wotg)))
+        end
+    end)
 end
 
 return M
